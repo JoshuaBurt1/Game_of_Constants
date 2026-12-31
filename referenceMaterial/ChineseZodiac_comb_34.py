@@ -558,7 +558,7 @@ def plot_decoupled_angle_cloud(
         seg_colors.append(np.full(len(ring_segs), r_deg[idx]))
 
     if include_spokes:
-        spoke_indices = np.linspace(0, grid_phi - 1, min(24, grid_phi), dtype=int)
+        spoke_indices = np.linspace(0, grid_phi - 1, min(100, grid_phi), dtype=int)
         for j in spoke_indices:
             pts = np.column_stack([w_grid[:, j].real, w_grid[:, j].imag])
             spoke_segs = np.stack([pts[:-1], pts[1:]], axis=1)
@@ -655,7 +655,7 @@ def plot_decoupled_3d_washer(
         seg_colors.append(np.full(grid_phi - 1, r_deg[idx]))
 
     if include_spokes:
-        spoke_indices = np.linspace(0, grid_phi - 1, min(24, grid_phi), dtype=int)
+        spoke_indices = np.linspace(0, grid_phi - 1, min(100, grid_phi), dtype=int)
         for j in spoke_indices:
             pts = np.column_stack([
                 w_grid[:, j].real,
@@ -839,7 +839,6 @@ def plot_extrema_diagnostics_turn(
     if outfile:
         plt.savefig(outfile, dpi=150)
     return fig
-
 
 if __name__ == "__main__":
     mp.mp.dps = 90
