@@ -3,6 +3,8 @@ import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 import mpmath as mp
+from matplotlib.widgets import Slider
+from matplotlib.gridspec import GridSpec
 
 
 def eval_exp_i_e_z(theta_deg):
@@ -189,6 +191,11 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
 
     # 3D corkscrew
     ax3d = fig.add_subplot(1, 2, 1, projection="3d")
+    ax3d.set_facecolor("#000000")
+    for axis in (ax3d.xaxis, ax3d.yaxis, ax3d.zaxis):
+        axis.set_pane_color((0.0, 0.0, 0.0, 1.0))
+        axis.pane.set_edgecolor("#1e293b")
+        axis._axinfo["grid"]["color"] = (1.0, 1.0, 1.0, 0.12)
     re_3d = np.clip(re, -1e12, 1e12)
     im_3d = np.clip(im, -1e12, 1e12)
     pts3d = np.array([re_3d, im_3d, theta_deg]).T.reshape(-1, 1, 3)
@@ -280,6 +287,438 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
         plt.savefig(outfile, dpi=150)
     return fig
 
+def plot_plane_views(
+    n_turns=1,
+    samples=12000,
+    rot_2d_deg=0.0,
+    elev=18,
+    azim=-135,
+    outfile=None,
+):
+    """Show orthographic plane projections, modulus/phase planes, and 3D views of w(θ),
+    with a live 2D rotation slider on the XY plane and interactive 3D rotation.
+    """
+    max_deg = 360 * n_turns
+    theta_deg = np.linspace(0, max_deg, samples)
+    w_base, _re0, _im0, mag = eval_exp_i_e_z(theta_deg)
+
+    mag_c = np.clip(mag, 0.0, 1e12)
+    arg_base_deg = np.degrees(np.unwrap(np.angle(w_base)))
+
+    turn_extrema = [
+        refine_extrema_interval(t * 360, (t + 1) * 360)
+        for t in range(n_turns)
+    ]
+
+    color_map = {
+        "Min log|w|": "#38bdf8",
+        "Im Min":     "#f472b6",
+        "Re Max":     "#facc15",
+        "Max log|w|": "#fb7185",
+        "Im Max":     "#34d399",
+        "Re Min":     "#a78bfa",
+    }
+
+    def _rotate_complex(z_arr, deg):
+        return z_arr * np.exp(1j * np.radians(deg))
+
+    w_init = _rotate_complex(w_base, rot_2d_deg)
+    re_c = np.clip(w_init.real, -1e12, 1e12)
+    im_c = np.clip(w_init.imag, -1e12, 1e12)
+    arg_deg = arg_base_deg + rot_2d_deg
+
+    def _curve_segs(x, y):
+        pts = np.array([x, y]).T.reshape(-1, 1, 2)
+        return np.concatenate([pts[:-1], pts[1:]], axis=1)
+
+    plt.style.use("dark_background")
+    fig = plt.figure(figsize=(17, 10.9), dpi=150)
+
+    # 1. XY plane: Complex plane Re(w) vs Im(w) (rotatable via slider)
+    ax_xy = fig.add_subplot(2, 3, 1)
+    lc = LineCollection(_curve_segs(re_c, im_c), cmap="plasma", linewidth=1.6)
+    lc.set_array(theta_deg[:-1])
+    ax_xy.add_collection(lc)
+
+    ext_scatters_xy = []
+    for ext in turn_extrema:
+        for name, (_deg, _val_mp, z_mp) in ext.items():
+            z0 = complex(float(mp.re(z_mp)), float(mp.im(z_mp))) * np.exp(1j * np.radians(rot_2d_deg))
+            sp = ax_xy.scatter(
+                [np.clip(_safe_float(z0.real), -1e12, 1e12)],
+                [np.clip(_safe_float(z0.imag), -1e12, 1e12)],
+                color=color_map[name],
+                edgecolors="white",
+                linewidth=0.5,
+                s=36,
+                zorder=6,
+            )
+            ext_scatters_xy.append((sp, z0 / np.exp(1j * np.radians(rot_2d_deg))))
+
+    e_to_e = float(np.exp(np.e))
+    e_star = ax_xy.scatter(
+        [e_to_e * np.cos(np.radians(rot_2d_deg))],
+        [e_to_e * np.sin(np.radians(rot_2d_deg))],
+        color="#ffffff", marker="*", s=140, edgecolors="#facc15", zorder=12,
+    )
+    ax_xy.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xy.axvline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xy.set_xscale("symlog", linthresh=10)
+    ax_xy.set_yscale("symlog", linthresh=10)
+    ax_xy.set_xlim(*_symlog_bounds(re_c))
+    ax_xy.set_ylim(*_symlog_bounds(im_c))
+    ax_xy.set_xlabel("Re(w) [symlog]")
+    ax_xy.set_ylabel("Im(w) [symlog]")
+    ax_xy.set_title(f"XY Plane (rot={rot_2d_deg:.0f}°)")
+    ax_xy.grid(alpha=0.2)
+
+    # 2. XZ plane: θ vs Re(w)
+    ax_xz = fig.add_subplot(2, 3, 2)
+    lc_xz = LineCollection(_curve_segs(theta_deg, re_c), cmap="plasma", linewidth=1.6)
+    lc_xz.set_array(theta_deg[:-1])
+    ax_xz.add_collection(lc_xz)
+    ax_xz.set_yscale("symlog", linthresh=10)
+    ax_xz.set_ylim(*_symlog_bounds(re_c))
+    ax_xz.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xz.set_xlabel("θ (degrees)")
+    ax_xz.set_ylabel("Re(w) [symlog]")
+    ax_xz.set_title("XZ Plane (Side View): Real Component")
+    ax_xz.grid(alpha=0.2)
+
+    # 3. YZ plane: θ vs Im(w)
+    ax_yz = fig.add_subplot(2, 3, 3)
+    lc_yz = LineCollection(_curve_segs(theta_deg, im_c), cmap="plasma", linewidth=1.6)
+    lc_yz.set_array(theta_deg[:-1])
+    ax_yz.add_collection(lc_yz)
+    ax_yz.set_yscale("symlog", linthresh=10)
+    ax_yz.set_ylim(*_symlog_bounds(im_c))
+    ax_yz.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_yz.set_xlabel("θ (degrees)")
+    ax_yz.set_ylabel("Im(w) [symlog]")
+    ax_yz.set_title("YZ Plane (Front View): Imaginary Component")
+    ax_yz.grid(alpha=0.2)
+
+    # 4. Modulus plane: θ vs |w|
+    ax_mag = fig.add_subplot(2, 3, 4)
+    lc_mag = LineCollection(_curve_segs(theta_deg, mag_c), cmap="plasma", linewidth=1.6)
+    lc_mag.set_array(theta_deg[:-1])
+    ax_mag.add_collection(lc_mag)
+    ax_mag.set_yscale("symlog", linthresh=10)
+    ax_mag.autoscale_view()
+    ax_mag.set_xlabel("θ (degrees)")
+    ax_mag.set_ylabel("|w| [symlog]")
+    ax_mag.set_title("Modulus Plane: θ vs |w|")
+    ax_mag.grid(alpha=0.2)
+
+    # 5. Unwrapped phase plane: θ vs arg(w)
+    ax_arg = fig.add_subplot(2, 3, 5)
+    lc_arg = LineCollection(_curve_segs(theta_deg, arg_deg), cmap="plasma", linewidth=1.6)
+    lc_arg.set_array(theta_deg[:-1])
+    ax_arg.add_collection(lc_arg)
+    ax_arg.autoscale_view()
+    ax_arg.axvline(270.0, color="#ffffff", ls=":", lw=1.1, alpha=0.8)
+    ax_arg.set_xlabel("θ (degrees)")
+    ax_arg.set_ylabel("Unwrapped arg(w) (deg)")
+    ax_arg.set_title("Phase Plane: θ vs arg(w)")
+    ax_arg.grid(alpha=0.2)
+
+    # 6. 3D camera-aligned plane view (interactive drag-rotation in GUI backends)
+    ax_3d = fig.add_subplot(2, 3, 6, projection="3d")
+    pts3d = np.array([re_c, im_c, theta_deg]).T.reshape(-1, 1, 3)
+    segs3d = np.concatenate([pts3d[:-1], pts3d[1:]], axis=1)
+    lc3d = Line3DCollection(segs3d, cmap="plasma", linewidth=1.4)
+    lc3d.set_array(theta_deg[:-1])
+    ax_3d.add_collection3d(lc3d)
+    ax_3d.set_xlim(*_symlog_bounds(re_c))
+    ax_3d.set_ylim(*_symlog_bounds(im_c))
+    ax_3d.set_zlim(0, max_deg)
+    ax_3d.set_xlabel("Re(w)")
+    ax_3d.set_ylabel("Im(w)")
+    ax_3d.set_zlabel("θ°")
+    ax_3d.view_init(elev=elev, azim=azim)
+    ax_3d.set_title(f"3D Oblique View (elev={elev}°, azim={azim}°)")
+
+    fig.colorbar(lc, ax=[ax_xy, ax_xz, ax_yz, ax_mag, ax_arg], fraction=0.02, pad=0.02, label="θ (degrees)")
+    plt.suptitle(
+        f"Plane Views of w(θ) = exp(i·e·exp(iθ))  [0° ≤ θ ≤ {max_deg}°]",
+        fontsize=13,
+        fontweight="bold",
+    )
+    fig.subplots_adjust(bottom=0.11, hspace=0.28, wspace=0.24)
+
+    # Interactive 2D rotation slider
+    slider_ax = fig.add_axes([0.14, 0.025, 0.62, 0.03])
+    rot_slider = Slider(slider_ax, "2D Rot (°)", -180.0, 180.0, valinit=rot_2d_deg)
+
+    def _on_rot(val):
+        w_rot = _rotate_complex(w_base, val)
+        r_rot = np.clip(w_rot.real, -1e12, 1e12)
+        i_rot = np.clip(w_rot.imag, -1e12, 1e12)
+        lc.set_segments(_curve_segs(r_rot, i_rot))
+        lc_xz.set_segments(_curve_segs(theta_deg, r_rot))
+        lc_yz.set_segments(_curve_segs(theta_deg, i_rot))
+        lc_arg.set_segments(_curve_segs(theta_deg, arg_base_deg + val))
+
+        pts3d_new = np.array([r_rot, i_rot, theta_deg]).T.reshape(-1, 1, 3)
+        lc3d.set_segments(np.concatenate([pts3d_new[:-1], pts3d_new[1:]], axis=1))
+
+        phase_rot = np.exp(1j * np.radians(val))
+        for sp, z_base in ext_scatters_xy:
+            zr = z_base * phase_rot
+            sp.set_offsets([[np.clip(_safe_float(zr.real), -1e12, 1e12),
+                             np.clip(_safe_float(zr.imag), -1e12, 1e12)]])
+        e_star.set_offsets([[e_to_e * np.cos(np.radians(val)),
+                             e_to_e * np.sin(np.radians(val))]])
+        ax_xy.set_title(f"XY Plane (rot={val:.0f}°)")
+        fig.canvas.draw_idle()
+
+    rot_slider.on_changed(_on_rot)
+    fig._rot_slider = rot_slider  # keep reference alive
+
+    if outfile:
+        plt.savefig(outfile, dpi=150)
+    return fig
+
+def plot_decoupled_angle_cloud(
+    n_turns=1,
+    grid_r=140,
+    grid_phi=180,
+    line_rings=18,
+    include_spokes=True,
+    rot_2d_deg=0.0,
+    outfile=None,
+):
+    """Plot overlapping (theta_r, theta_phi) point cloud and line cloud for
+    w = exp(-e*sin(theta_r)) * exp(i*e*cos(theta_phi)), with optional 2D rotation.
+    """
+    max_deg = 360.0 * n_turns
+    r_deg = np.linspace(0.0, max_deg, grid_r)
+    phi_deg = np.linspace(0.0, max_deg, grid_phi)
+
+    R_DEG, PHI_DEG = np.meshgrid(r_deg, phi_deg, indexing="ij")
+    r_rad = np.radians(R_DEG)
+    phi_rad = np.radians(PHI_DEG)
+
+    # Full equation: w(θ) = e^(i*e*^(i*θ)) → e^(-e*sinθ)*(cos(e*cosθ) + i*sin(e*cosθ)) → 2 different angles: e^(-e*sinθ)*(cos(e*cosθ) + i*sin(e*cosθ))
+    radius = np.exp(-np.e * np.sin(r_rad))                  # real magnitude: e^(-e * sin(θ_r))
+    phase = np.e * np.cos(phi_rad)                          # real angle (rad): φ = e*cos(θ_φ)
+    w_grid = radius * (np.cos(phase) + 1j * np.sin(phase))  # complex phasor: r * (cos φ + i sin φ)
+
+    if rot_2d_deg:
+        w_grid = w_grid * np.exp(1j * np.radians(rot_2d_deg))
+
+    re_pts = w_grid.real.ravel()
+    im_pts = w_grid.imag.ravel()
+    r_color = R_DEG.ravel()
+
+    plt.style.use("dark_background")
+    fig = plt.figure(figsize=(20.5, 6.4), dpi=150, constrained_layout=True)
+    # Larger 2D clouds, slim parameter map, dedicated colorbar tracks + spacer before ax_map
+    gs = GridSpec(
+        1, 6,
+        figure=fig,
+        width_ratios=[1.35, 1.35, 0.045, 0.22, 0.56, 0.045],
+    )
+
+    ax_pt = fig.add_subplot(gs[0, 0])
+    ax_ln = fig.add_subplot(gs[0, 1])
+    cax_r = fig.add_subplot(gs[0, 2])
+    ax_pad = fig.add_subplot(gs[0, 3])
+    ax_pad.axis("off")
+    ax_map = fig.add_subplot(gs[0, 4])
+    cax_m = fig.add_subplot(gs[0, 5])
+
+    # 1. Point cloud in complex plane
+    sc = ax_pt.scatter(
+        re_pts,
+        im_pts,
+        c=r_color,
+        cmap="plasma",
+        s=2.2,
+        alpha=0.22,
+        edgecolors="none",
+    )
+    ax_pt.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_pt.axvline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_pt.set_aspect("equal", adjustable="box")
+    ax_pt.set_xlabel("Re(w)")
+    ax_pt.set_ylabel("Im(w)")
+    ax_pt.set_title(f"Point Cloud: (θ_r, θ_φ) [rot={rot_2d_deg:.0f}°]", fontsize=10.5)
+    ax_pt.grid(alpha=0.2)
+
+    # 2. Line cloud: constant-θ_r phase arcs + optional radial spokes
+    ring_indices = np.linspace(0, grid_r - 1, line_rings, dtype=int)
+    segs = []
+    seg_colors = []
+
+    for idx in ring_indices:
+        pts = np.column_stack([w_grid[idx].real, w_grid[idx].imag])
+        ring_segs = np.stack([pts[:-1], pts[1:]], axis=1)
+        segs.append(ring_segs)
+        seg_colors.append(np.full(len(ring_segs), r_deg[idx]))
+
+    if include_spokes:
+        spoke_indices = np.linspace(0, grid_phi - 1, min(24, grid_phi), dtype=int)
+        for j in spoke_indices:
+            pts = np.column_stack([w_grid[:, j].real, w_grid[:, j].imag])
+            spoke_segs = np.stack([pts[:-1], pts[1:]], axis=1)
+            segs.append(spoke_segs)
+            seg_colors.append(r_deg[:-1])
+
+    all_segs = np.concatenate(segs, axis=0)
+    all_colors = np.concatenate(seg_colors, axis=0)
+    lc = LineCollection(all_segs, cmap="plasma", linewidths=0.75, alpha=0.45)
+    lc.set_array(all_colors)
+    ax_ln.add_collection(lc)
+    ax_ln.autoscale_view()
+    ax_ln.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_ln.axvline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_ln.set_aspect("equal", adjustable="box")
+    ax_ln.set_xlabel("Re(w)")
+    ax_ln.set_ylabel("Im(w)")
+    ax_ln.set_title(f"Line Cloud: Phase Arcs & Spokes [rot={rot_2d_deg:.0f}°]", fontsize=10.5)
+    ax_ln.grid(alpha=0.2)
+
+    cbar_r = fig.colorbar(sc, cax=cax_r)
+    cbar_r.set_label("θ_r (degrees)")
+
+    # 3. Parameter space density / radius map (θ_r, θ_φ) -> |w|
+    im_map = ax_map.pcolormesh(
+        PHI_DEG,
+        R_DEG,
+        np.log10(np.maximum(radius, 1e-12)),
+        cmap="inferno",
+        shading="auto",
+    )
+    ax_map.set_xlabel("θ_φ (degrees)")
+    ax_map.set_ylabel("θ_r (degrees)")
+    ax_map.set_title("Parameter Map: log10(|w|)", fontsize=10.5)
+
+    cbar_m = fig.colorbar(im_map, cax=cax_m)
+    cbar_m.set_label("log10(|w|)")
+
+    fig.suptitle(
+        f"Decoupled Angle Clouds  [0° ≤ θ_r, θ_φ ≤ {max_deg:.0f}°]",
+        fontsize=13,
+        fontweight="bold",
+    )
+    if outfile:
+        plt.savefig(outfile, dpi=150)
+    return fig
+
+def plot_decoupled_3d_washer(
+    n_turns=1,
+    grid_r=140,
+    grid_phi=180,
+    line_rings=18,
+    include_spokes=True,
+    rot_2d_deg=0.0,
+    elev=24,
+    azim=-58,
+    hide_3d_background=True,
+    outfile=None,
+):
+    """3D version of the 2-angle decoupled washer cloud:
+      w(theta_r, theta_phi) = exp(-e*sin(theta_r)) * exp(i*e*cos(theta_phi))
+      - Left:  3D point cloud (dots) of (Re(w), Im(w), theta_r)
+      - Right: 3D line cloud (phase arcs + spokes) of (Re(w), Im(w), theta_r)
+    """
+    max_deg = 360.0 * n_turns
+    r_deg = np.linspace(0.0, max_deg, grid_r)
+    phi_deg = np.linspace(0.0, max_deg, grid_phi)
+
+    R_DEG, PHI_DEG = np.meshgrid(r_deg, phi_deg, indexing="ij")
+    r_rad = np.radians(R_DEG)
+    phi_rad = np.radians(PHI_DEG)
+
+    radius = np.exp(-np.e * np.sin(r_rad))
+    phase = np.e * np.cos(phi_rad)
+    w_grid = radius * (np.cos(phase) + 1j * np.sin(phase))
+    if rot_2d_deg:
+        w_grid = w_grid * np.exp(1j * np.radians(rot_2d_deg))
+
+    re_pts = w_grid.real.ravel()
+    im_pts = w_grid.imag.ravel()
+    z_pts = R_DEG.ravel()
+
+    # Build 3D line segments matching the 2D Line Cloud (constant-theta_r arcs + spokes)
+    ring_indices = np.linspace(0, grid_r - 1, line_rings, dtype=int)
+    segs, seg_colors = [], []
+
+    for idx in ring_indices:
+        pts = np.column_stack([
+            w_grid[idx].real,
+            w_grid[idx].imag,
+            np.full(grid_phi, r_deg[idx]),
+        ])
+        segs.append(np.stack([pts[:-1], pts[1:]], axis=1))
+        seg_colors.append(np.full(grid_phi - 1, r_deg[idx]))
+
+    if include_spokes:
+        spoke_indices = np.linspace(0, grid_phi - 1, min(24, grid_phi), dtype=int)
+        for j in spoke_indices:
+            pts = np.column_stack([
+                w_grid[:, j].real,
+                w_grid[:, j].imag,
+                r_deg,
+            ])
+            segs.append(np.stack([pts[:-1], pts[1:]], axis=1))
+            seg_colors.append(r_deg[:-1])
+
+    all_segs = np.concatenate(segs, axis=0) if segs else np.empty((0, 2, 3))
+    all_colors = np.concatenate(seg_colors, axis=0) if seg_colors else np.empty((0,))
+
+    def _style_3d_ax(ax):
+        ax.set_facecolor("#000000")
+        ax.set_zlim(0, max_deg)
+        ax.view_init(elev=elev, azim=azim)
+        if hide_3d_background:
+            for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+                axis.pane.fill = False
+                axis.pane.set_facecolor((0.0, 0.0, 0.0, 1.0))
+                axis.pane.set_edgecolor("none")
+                axis._axinfo["grid"]["color"] = (0, 0, 0, 0)
+                axis.line.set_color((0, 0, 0, 0))
+                axis.set_ticks([])
+            ax.grid(False)
+            ax.set_axis_off()
+        else:
+            ax.set_xlabel("Re(w)")
+            ax.set_ylabel("Im(w)")
+            ax.set_zlabel("θ_r (deg)")
+
+    plt.style.use("dark_background")
+    fig = plt.figure(figsize=(14.5, 6.4), dpi=150, facecolor="#000000")
+
+    # Left: 3D dots
+    ax_pt = fig.add_subplot(1, 2, 1, projection="3d")
+    sc = ax_pt.scatter(
+        re_pts, im_pts, z_pts,
+        c=z_pts, cmap="plasma", s=2.2, alpha=0.28, edgecolors="none", depthshade=False,
+    )
+    _style_3d_ax(ax_pt)
+    ax_pt.set_title(f"3D Point Cloud: (Re, Im, θ_r) [rot={rot_2d_deg:.0f}°]")
+
+    # Right: 3D lines
+    ax_ln = fig.add_subplot(1, 2, 2, projection="3d")
+    lc = Line3DCollection(all_segs, cmap="plasma", linewidths=0.85, alpha=0.65)
+    lc.set_array(all_colors)
+    ax_ln.add_collection3d(lc)
+    ax_ln.set_xlim(re_pts.min(), re_pts.max())
+    ax_ln.set_ylim(im_pts.min(), im_pts.max())
+    _style_3d_ax(ax_ln)
+    ax_ln.set_title(f"3D Line Cloud: Arcs & Spokes [rot={rot_2d_deg:.0f}°]")
+
+    fig.colorbar(sc, ax=[ax_pt, ax_ln], fraction=0.025, pad=0.04, label="θ_r (degrees)")
+    plt.suptitle(
+        f"3D Decoupled Washer Clouds  [0° ≤ θ_r, θ_φ ≤ {max_deg:.0f}°]",
+        fontsize=13,
+        fontweight="bold",
+    )
+    plt.tight_layout()
+    if outfile:
+        plt.savefig(outfile, dpi=150, facecolor=fig.get_facecolor())
+    return fig
 
 def plot_extrema_diagnostics_turn(
     turn_index=0,
@@ -411,5 +850,8 @@ if __name__ == "__main__":
     print(f"|diff|  = {mp.nstr(abs(w_270 - target), 5)}")
 
     plot_corkscrew_figure(1, outfile="exp_i_e_z_1turn.png")
+    #plot_plane_views(1, outfile="exp_i_e_z_plane_views.png")
+    plot_decoupled_angle_cloud(1, outfile="exp_i_e_z_decoupled_cloud.png")
+    plot_decoupled_3d_washer(1, outfile="exp_i_e_z_decoupled_3d_washer.png")
     plot_extrema_diagnostics_turn(0, outfile="exp_i_e_z_extrema_turn1.png", show_pi_labels=True)
     plt.show()

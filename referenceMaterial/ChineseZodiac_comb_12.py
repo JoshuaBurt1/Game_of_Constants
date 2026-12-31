@@ -123,7 +123,25 @@ def annotate_point(
     )
 
 
-def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
+def _style_3d_black_grid(ax, grid_alpha=0.14):
+    """Make the 3D axes background and gridlines black while keeping rotation active."""
+    ax.set_facecolor("#000000")
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.pane.fill = True
+        axis.pane.set_facecolor((0.0, 0.0, 0.0, 1.0))
+        axis.pane.set_edgecolor("#1e293b")
+        axis._axinfo["grid"]["color"] = (1.0, 1.0, 1.0, grid_alpha)
+        axis._axinfo["grid"]["linewidth"] = 0.6
+
+
+def plot_corkscrew_figure(
+    n_turns,
+    samples=20000,
+    elev=24,
+    azim=-58,
+    rotation_gif_outfile=None,
+    outfile=None,
+):
     max_deg = 360 * n_turns
     theta_deg = np.linspace(0, max_deg, samples)
     _z_to_z, re, im, _mag = eval_z_to_z(theta_deg)
@@ -141,7 +159,7 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
         print_extrema_table_10dp(f"[{n_turns}T] Turn {t_idx + 1} ({s}°–{e}°)", ext)
 
     plt.style.use("dark_background")
-    fig = plt.figure(figsize=(14.5, 6.4), dpi=150)
+    fig = plt.figure(figsize=(14.5, 6.4), dpi=150, facecolor="#000000")
 
     color_map = {
         "Min |z^z|": "#38bdf8",
@@ -153,7 +171,7 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
     }
     turn_markers = ["o", "^", "s", "D"]
 
-    # 3D corkscrew
+    # 3D corkscrew (black grid + interactive drag-rotation in GUI backends)
     ax3d = fig.add_subplot(1, 2, 1, projection="3d")
     pts3d = np.array([re, im, theta_deg]).T.reshape(-1, 1, 3)
     segs3d = np.concatenate([pts3d[:-1], pts3d[1:]], axis=1)
@@ -161,13 +179,14 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
     lc3d.set_array(theta_deg[:-1])
     ax3d.add_collection3d(lc3d)
 
+    ext_3d_pts = []
     for t_idx, ext in enumerate(turn_extrema):
         marker = turn_markers[t_idx % len(turn_markers)]
         for name, (deg, _val_mp, z_mp) in ext.items():
+            px, py, pz = float(mp.re(z_mp)), float(mp.im(z_mp)), deg
+            ext_3d_pts.append((px, py, pz, color_map[name], marker))
             ax3d.scatter(
-                [float(mp.re(z_mp))],
-                [float(mp.im(z_mp))],
-                [deg],
+                [px], [py], [pz],
                 color=color_map[name],
                 marker=marker,
                 s=38,
@@ -182,7 +201,8 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
     ax3d.set_ylabel("Im(z^z)")
     ax3d.set_zlabel("θ (degrees)")
     ax3d.set_title("3D Corkscrew: (Re(z^z), Im(z^z), θ)")
-    ax3d.view_init(elev=24, azim=-58)
+    ax3d.view_init(elev=elev, azim=azim)
+    _style_3d_black_grid(ax3d)
 
     # 2D projection
     ax2d = fig.add_subplot(1, 2, 2)
@@ -225,9 +245,176 @@ def plot_corkscrew_figure(n_turns, samples=20000, outfile=None):
     )
     plt.tight_layout()
     if outfile:
-        plt.savefig(outfile, dpi=150)
+        plt.savefig(outfile, dpi=150, facecolor=fig.get_facecolor())
+
+    if rotation_gif_outfile:
+        from matplotlib.animation import FuncAnimation, PillowWriter
+
+        gfig = plt.figure(figsize=(6.8, 6.4), dpi=110, facecolor="#000000")
+        gax = gfig.add_subplot(111, projection="3d")
+        glc = Line3DCollection(segs3d, cmap="plasma", linewidth=1.8)
+        glc.set_array(theta_deg[:-1])
+        gax.add_collection3d(glc)
+        for px, py, pz, col, mk in ext_3d_pts:
+            gax.scatter([px], [py], [pz], color=col, marker=mk, s=38, edgecolors="white", linewidth=0.5)
+        gax.set_xlim(re.min() * 1.1, re.max() * 1.1)
+        gax.set_ylim(im.min() * 1.1, im.max() * 1.1)
+        gax.set_zlim(0, max_deg)
+        gax.set_xlabel("Re(z^z)")
+        gax.set_ylabel("Im(z^z)")
+        gax.set_zlabel("θ (degrees)")
+        _style_3d_black_grid(gax)
+
+        az_frames = np.linspace(-180, 180, 36, endpoint=False)
+
+        def _update(frame_az):
+            gax.view_init(elev=elev, azim=float(frame_az))
+            return []
+
+        anim = FuncAnimation(gfig, _update, frames=az_frames, interval=90, blit=False)
+        anim.save(rotation_gif_outfile, writer=PillowWriter(fps=12))
+        plt.close(gfig)
+
     return fig
 
+def plot_plane_views(n_turns=1, samples=25000, outfile=None):
+    """Show orthographic plane projections and 3D plane-aligned views of z^z."""
+    max_deg = 360 * n_turns
+    theta_deg = np.linspace(0, max_deg, samples)
+    z_val, re, im, mag = eval_z_to_z(theta_deg)
+    arg_deg = np.degrees(np.unwrap(np.angle(z_val)))
+    log_mag = np.log10(np.maximum(mag, 1e-300))
+
+    turn_extrema = [
+        refine_extrema_interval(t * 360, (t + 1) * 360)
+        for t in range(n_turns)
+    ]
+
+    color_map = {
+        "Min |z^z|": "#38bdf8",
+        "Im Min":    "#f472b6",
+        "Re Max":    "#facc15",
+        "Max |z^z|": "#fb7185",
+        "Im Max":    "#34d399",
+        "Re Min":    "#a78bfa",
+    }
+
+    def add_colored_curve(ax, x, y, c):
+        pts = np.array([x, y]).T.reshape(-1, 1, 2)
+        segs = np.concatenate([pts[:-1], pts[1:]], axis=1)
+        lc = LineCollection(segs, cmap="plasma", linewidth=1.6)
+        lc.set_array(c[:-1])
+        ax.add_collection(lc)
+        ax.autoscale_view()
+        return lc
+
+    def scatter_extrema(ax, mode):
+        for ext in turn_extrema:
+            for name, (deg, _val_mp, z_mp) in ext.items():
+                r_v = float(mp.re(z_mp))
+                i_v = float(mp.im(z_mp))
+                if mode == "xy":
+                    px, py = r_v, i_v
+                elif mode == "xz":
+                    px, py = deg, r_v
+                elif mode == "yz":
+                    px, py = deg, i_v
+                elif mode == "mag":
+                    px, py = deg, float(abs(z_mp))
+                elif mode == "arg":
+                    px, py = deg, float(np.degrees(mp.arg(z_mp)))
+                else:
+                    continue
+                ax.scatter(
+                    [px], [py],
+                    color=color_map[name],
+                    edgecolors="white",
+                    linewidth=0.5,
+                    s=36,
+                    zorder=6,
+                )
+
+    plt.style.use("dark_background")
+    fig = plt.figure(figsize=(17, 10.5), dpi=150)
+
+    # 1. XY plane: Complex plane Re(z^z) vs Im(z^z)
+    ax_xy = fig.add_subplot(2, 3, 1)
+    lc = add_colored_curve(ax_xy, re, im, theta_deg)
+    scatter_extrema(ax_xy, "xy")
+    ax_xy.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xy.axvline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xy.set_aspect("equal", adjustable="box")
+    ax_xy.set_xlabel("Re(z^z)")
+    ax_xy.set_ylabel("Im(z^z)")
+    ax_xy.set_title("XY Plane (Top View): Complex Plane")
+    ax_xy.grid(alpha=0.2)
+
+    # 2. XZ plane: θ vs Re(z^z)
+    ax_xz = fig.add_subplot(2, 3, 2)
+    add_colored_curve(ax_xz, theta_deg, re, theta_deg)
+    scatter_extrema(ax_xz, "xz")
+    ax_xz.set_yscale("symlog", linthresh=10)
+    ax_xz.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_xz.set_xlabel("θ (degrees)")
+    ax_xz.set_ylabel("Re(z^z) [symlog]")
+    ax_xz.set_title("XZ Plane (Side View): Real Component")
+    ax_xz.grid(alpha=0.2)
+
+    # 3. YZ plane: θ vs Im(z^z)
+    ax_yz = fig.add_subplot(2, 3, 3)
+    add_colored_curve(ax_yz, theta_deg, im, theta_deg)
+    scatter_extrema(ax_yz, "yz")
+    ax_yz.set_yscale("symlog", linthresh=10)
+    ax_yz.axhline(0, color="#64748b", ls="--", lw=0.7, alpha=0.6)
+    ax_yz.set_xlabel("θ (degrees)")
+    ax_yz.set_ylabel("Im(z^z) [symlog]")
+    ax_yz.set_title("YZ Plane (Front View): Imaginary Component")
+    ax_yz.grid(alpha=0.2)
+
+    # 4. Polar / Modulus plane: θ vs |z^z|
+    ax_mag = fig.add_subplot(2, 3, 4)
+    add_colored_curve(ax_mag, theta_deg, mag, theta_deg)
+    scatter_extrema(ax_mag, "mag")
+    ax_mag.set_xlabel("θ (degrees)")
+    ax_mag.set_ylabel("|z^z|")
+    ax_mag.set_title("Modulus Plane: θ vs |z^z|")
+    ax_mag.grid(alpha=0.2)
+
+    # 5. Unwrapped phase plane: θ vs arg(z^z)
+    ax_arg = fig.add_subplot(2, 3, 5)
+    add_colored_curve(ax_arg, theta_deg, arg_deg, theta_deg)
+    ax_arg.set_xlabel("θ (degrees)")
+    ax_arg.set_ylabel("Unwrapped arg(z^z) (deg)")
+    ax_arg.set_title("Phase Plane: θ vs arg(z^z)")
+    ax_arg.grid(alpha=0.2)
+
+    # 6. 3D camera-aligned plane presets (elev, azim)
+    ax_3d = fig.add_subplot(2, 3, 6, projection="3d")
+    pts3d = np.array([re, im, theta_deg]).T.reshape(-1, 1, 3)
+    segs3d = np.concatenate([pts3d[:-1], pts3d[1:]], axis=1)
+    lc3d = Line3DCollection(segs3d, cmap="plasma", linewidth=1.4)
+    lc3d.set_array(theta_deg[:-1])
+    ax_3d.add_collection3d(lc3d)
+    ax_3d.set_xlim(re.min() * 1.1, re.max() * 1.1)
+    ax_3d.set_ylim(im.min() * 1.1, im.max() * 1.1)
+    ax_3d.set_zlim(0, max_deg)
+    ax_3d.set_xlabel("Re")
+    ax_3d.set_ylabel("Im")
+    ax_3d.set_zlabel("θ°")
+    # Swap to (90, -90) for XY, (0, -90) for XZ, or (0, 0) for YZ
+    ax_3d.view_init(elev=18, azim=-135)
+    ax_3d.set_title("3D Oblique Plane View")
+
+    fig.colorbar(lc, ax=[ax_xy, ax_xz, ax_yz, ax_mag, ax_arg], fraction=0.02, pad=0.02, label="θ (degrees)")
+    plt.suptitle(
+        f"Plane Views of z^z for z = e^(iθ)  [0° ≤ θ ≤ {max_deg}°]",
+        fontsize=13,
+        fontweight="bold",
+    )
+    plt.tight_layout()
+    if outfile:
+        plt.savefig(outfile, dpi=150)
+    return fig
 
 def plot_extrema_diagnostics_turn(
     turn_index=0,
@@ -356,6 +543,7 @@ def plot_extrema_diagnostics_turn(
 
 if __name__ == "__main__":
     plot_corkscrew_figure(1, outfile="z_to_the_z_1turn.png")
+    #plot_plane_views(1, outfile="z_to_the_z_plane_views.png")
     #plot_corkscrew_figure(2, outfile="z_to_the_z_2turns.png")
     plot_extrema_diagnostics_turn(0, outfile="z_to_the_z_extrema_turn1.png", show_pi_labels=True)
     #plot_extrema_diagnostics_turn(1, outfile="z_to_the_z_extrema_turn2.png", show_pi_labels=True)
