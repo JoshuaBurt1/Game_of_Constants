@@ -360,7 +360,7 @@ GAP_PX = 12                      # Base spacing between the two margin boxes
 MAX_GROUP_WIDTH_RATIO = 0.94
 MAX_GROUP_HEIGHT_RATIO = 0.92    # Guarantees top/bottom breathing room
 BG_COLOR = (250, 249, 246, 255)  # #FAF9F6
-OUTPUT_FILE = "cycle_12_mp46_banner.png"
+OUTPUT_FILE = "hexagram1.png"
 
 def trim_bg(img, bg_rgb=(250, 249, 246), tol=8):
     arr = np.asarray(img.convert("RGB"), dtype=np.int16)
@@ -375,8 +375,8 @@ def trim_bg(img, bg_rgb=(250, 249, 246), tol=8):
 
 
 def build_banner():
-    left_tmp = "_left_mp46_hi.png"
-    right_tmp = "_right_cycle12_hi.png"
+    left_tmp = "640_שֶׁמֶשׁ.png"
+    right_tmp = "501_σελήνης.png"
 
     render_left_panel(left_tmp, dpi=350)
     render_right_panel(right_tmp, dpi=350)
